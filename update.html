@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Windows Update</title>
+  <style>
+    body {
+      background-color: #006dae;
+      color: #ffffff;
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+      text-align: center;
+      cursor: none; /* Hides the mouse cursor */
+      user-select: none;
+    }
+
+    /* Spinning loader animation */
+    .loader {
+      width: 45px;
+      height: 45px;
+      border: 4px solid rgba(255, 255, 255, 0.2);
+      border-top: 4px solid #ffffff;
+      border-radius: 50%;
+      animation: spin 1.2s linear infinite;
+      margin-bottom: 25px;
+    }
+
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+
+    .text {
+      font-size: 22px;
+      font-weight: 300;
+      line-height: 1.5;
+    }
+
+    .footer {
+      position: absolute;
+      bottom: 40px;
+      font-size: 18px;
+      font-weight: 300;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="loader"></div>
+  
+  <div class="text">
+    Working on updates <span id="percent">0</span>% complete.<br>
+    Don't turn off your PC. This will take a while.
+  </div>
+
+  <div class="footer">Your PC will restart several times</div>
+
+  <script>
+    let progress = 0;
+    const percentElement = document.getElementById('percent');
+
+    // Increases the percentage every 3 seconds
+    setInterval(() => {
+      if (progress < 99) {
+        progress++;
+        percentElement.textContent = progress;
+      }
+    }, 3000);
+
+    // Optional: Clicking anywhere requests full-screen mode
+    document.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    });
+  </script>
+
+</body>
+</html>
