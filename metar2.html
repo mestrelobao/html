@@ -1,0 +1,502 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Alarme de Aeródromo SBJP</title>
+
+<link rel="icon" type="image/x-icon"
+href="https://mestrelobao.github.io/html/favicon.ico">
+
+<style>
+    h1 {
+        text-align: center;
+    }
+
+    p {
+        color: red;
+        font-family: verdana;
+        font-size: 25px;
+        text-align: center;
+    }
+
+    h2 {
+        color: blue;
+        font-family: verdana;
+        font-size: 20px;
+        text-align: center;
+    }
+
+    input[type="checkbox"] {
+        width: 40px;
+        height: 30px;
+    }
+
+    #relogio {
+        color: blue;
+        font-size: 22px;
+    }
+
+    #status {
+        color: blue;
+        font-size: 16px;
+    }
+</style>
+</head>
+
+<body>
+
+<h1>
+    <input type="checkbox" id="metar"
+    name="metar" value="vaiTocar" checked>
+    <label for="metar">Alarme do Metar de SBJP.</label>
+</h1>
+
+<p id="linha1">Aguardando resposta do servidor...</p>
+<p id="linha2"></p>
+<p id="linha3"></p>
+
+<p id="relogio"></p>
+<p id="status">Inicializando sistema...</p>
+
+<h2>
+Sempre deixe essa página ativa para o alarme soar!
+</h2>
+
+<script>
+
+// ==========================================
+// CONFIGURAÇÕES
+// ==========================================
+
+// Coloque aqui sua chave original da REDEMET.
+const API_KEY = "COLE_SUA_CHAVE_AQUI";
+
+const INTERVALO_CONSULTA = 60000;
+
+// Áudios
+let audioMetar = new Audio("audioMetar.wav");
+let audioErro = new Audio("alarme.wav");
+
+// O alarme de erro fica repetindo continuamente.
+audioErro.loop = true;
+
+// Controle dos alarmes
+let alarmePendente = false;
+let alarmeTravado = false;
+
+let horaPendente = null;
+let horaVerificada = null;
+let ultimaHoraVerificada = null;
+let ultimoLembrete = null;
+
+let tentativaAudioErro = false;
+
+// Controle de consultas simultâneas
+let consultasAtivas = new Set();
+
+// ==========================================
+// FUNÇÕES AUXILIARES
+// ==========================================
+
+function pad(n) {
+    return String(n).padStart(2, "0");
+}
+
+// Identifica a hora UTC atual.
+function obterHoraUTC(data = new Date()) {
+
+    return (
+        data.getUTCFullYear() +
+        pad(data.getUTCMonth() + 1) +
+        pad(data.getUTCDate()) +
+        pad(data.getUTCHours())
+    );
+}
+
+// Identifica a hora local.
+function obterHoraLocal(data = new Date()) {
+
+    return (
+        data.getFullYear() +
+        pad(data.getMonth() + 1) +
+        pad(data.getDate()) +
+        pad(data.getHours())
+    );
+}
+
+// Verifica se a mensagem pertence à hora UTC consultada.
+function metarDaHora(mensagem, horaUTC) {
+
+    mensagem = String(mensagem || "");
+
+    // Não considerar mensagens SPECI como METAR horário.
+    if (/\bSPECI\b/.test(mensagem)) {
+        return false;
+    }
+
+    // Confirma a identificação do aeródromo.
+    if (!/\bSBJP\b/.test(mensagem)) {
+        return false;
+    }
+
+    // Identifica DDHHMMZ.
+    const resultado = mensagem.match(
+        /\b(\d{2})(\d{2})(\d{2})Z\b/
+    );
+
+    if (!resultado) {
+        return false;
+    }
+
+    const dia = resultado[1];
+    const hora = resultado[2];
+
+    return (
+        dia === horaUTC.substring(6, 8) &&
+        hora === horaUTC.substring(8, 10)
+    );
+}
+
+// ==========================================
+// CONTROLE DOS ÁUDIOS
+// ==========================================
+
+function pararAudioErro() {
+
+    audioErro.pause();
+    audioErro.currentTime = 0;
+
+    tentativaAudioErro = false;
+}
+
+function pararAudioMetar() {
+
+    audioMetar.pause();
+    audioMetar.currentTime = 0;
+}
+
+function sincronizarAlarmes() {
+
+    const habilitado =
+        document.getElementById("metar").checked;
+
+    if (!habilitado) {
+
+        pararAudioErro();
+        pararAudioMetar();
+
+        return;
+    }
+
+    // Alarme de ausência do METAR.
+    if (alarmePendente || alarmeTravado) {
+
+        if (audioErro.paused && !tentativaAudioErro) {
+
+            tentativaAudioErro = true;
+
+            audioErro.play().catch(erro => {
+                console.log(
+                    "Não foi possível tocar alarme.wav:",
+                    erro
+                );
+            });
+        }
+
+    } else {
+
+        if (!audioErro.paused) {
+            pararAudioErro();
+        }
+    }
+}
+
+// Checkbox controla os dois alarmes.
+document.getElementById("metar").addEventListener(
+    "change",
+    function() {
+
+        tentativaAudioErro = false;
+
+        sincronizarAlarmes();
+
+        if (this.checked) {
+            console.log("Alarmes habilitados.");
+        } else {
+            console.log("Alarmes desabilitados.");
+        }
+    }
+);
+
+// ==========================================
+// CONSULTA À REDEMET
+// ==========================================
+
+async function metar() {
+
+    const data = new Date();
+    const horaUTC = obterHoraUTC(data);
+
+    // Evita duas consultas simultâneas para a mesma hora.
+    if (consultasAtivas.has(horaUTC)) {
+        return;
+    }
+
+    consultasAtivas.add(horaUTC);
+
+    const ano = horaUTC.substring(0, 4);
+    const mes = horaUTC.substring(4, 6);
+    const dia = horaUTC.substring(6, 8);
+    const hora = horaUTC.substring(8, 10);
+
+    const dataConsulta = ano + mes + dia + hora;
+
+    const url =
+        "https://api-redemet.decea.mil.br/mensagens/metar/sbjp" +
+        "?api_key=" + encodeURIComponent(API_KEY) +
+        "&data_ini=" + dataConsulta +
+        "&data_fim=" + dataConsulta;
+
+    try {
+
+        console.log("Consultando REDEMET:", dataConsulta);
+
+        const resposta = await fetch(url, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(15000)
+        });
+
+        if (!resposta.ok) {
+            throw new Error("Erro HTTP: " + resposta.status);
+        }
+
+        const guiga = await resposta.json();
+
+        const registros = guiga?.data?.data;
+
+        if (!Array.isArray(registros)) {
+            throw new Error("Resposta inválida da REDEMET.");
+        }
+
+        console.log("Resposta REDEMET:", guiga);
+
+        // Localiza o METAR referente à hora consultada.
+        const metarsValidos = registros.filter(item =>
+            metarDaHora(item.mens, horaUTC)
+        );
+
+        // Só altera o estado se a consulta ainda
+        // corresponder à hora UTC atual.
+        if (horaUTC !== obterHoraUTC()) {
+            return;
+        }
+
+        if (metarsValidos.length > 0) {
+
+            // Atualiza a tela com o novo METAR.
+            document.getElementById("linha1").textContent =
+                metarsValidos[0].mens;
+
+            document.getElementById("linha2").textContent =
+                metarsValidos[1]?.mens || "";
+
+            document.getElementById("linha3").textContent =
+                metarsValidos[2]?.mens || "";
+
+            document.getElementById("status").textContent =
+                "Novo METAR recebido na REDEMET.";
+
+            console.log("Novo METAR localizado!");
+
+            // Se ainda não chegou aos 04 minutos,
+            // a chegada do METAR cancela o alarme.
+            if (
+                alarmePendente &&
+                horaPendente === horaUTC &&
+                !alarmeTravado
+            ) {
+
+                alarmePendente = false;
+                horaPendente = null;
+
+                pararAudioErro();
+
+                console.log("Alarme de ausência cancelado.");
+            }
+
+        } else {
+
+            document.getElementById("status").textContent =
+                "Aguardando METAR da hora " + hora + " UTC.";
+
+            // Só ativa o alarme após a verificação
+            // programada para o início da hora.
+            if (horaVerificada === horaUTC) {
+
+                if (
+                    !alarmeTravado &&
+                    horaPendente !== horaUTC
+                ) {
+
+                    alarmePendente = true;
+                    horaPendente = horaUTC;
+
+                    console.log("METAR não encontrado!");
+                }
+            }
+        }
+
+    } catch (erro) {
+
+        console.log("Erro na consulta:", erro);
+
+        document.getElementById("status").textContent =
+            "Falha na consulta à REDEMET. Tentando novamente.";
+
+        // Erro de conexão também é considerado
+        // ausência do METAR após a verificação das 00.
+        if (
+            horaUTC === obterHoraUTC() &&
+            horaVerificada === horaUTC &&
+            !alarmeTravado
+        ) {
+
+            alarmePendente = true;
+            horaPendente = horaUTC;
+        }
+
+    } finally {
+
+        consultasAtivas.delete(horaUTC);
+
+        sincronizarAlarmes();
+
+    }
+}
+
+// ==========================================
+// RELÓGIO E PROGRAMAÇÃO DOS ALARMES
+// ==========================================
+
+function tocametar() {
+
+    const d = new Date();
+
+    const h = pad(d.getHours());
+    const m = pad(d.getMinutes());
+    const s = pad(d.getSeconds());
+
+    const minuto = d.getMinutes();
+
+    document.getElementById("relogio").textContent =
+        "Hora local: " + h + ":" + m + ":" + s;
+
+    const horaUTC = obterHoraUTC(d);
+    const horaLocal = obterHoraLocal(d);
+
+    // --------------------------------------
+    // ALARME 1: LEMBRETE AOS 50 MINUTOS
+    // --------------------------------------
+
+    if (
+        minuto === 50 &&
+        d.getSeconds() < 5 &&
+        ultimoLembrete !== horaLocal
+    ) {
+
+        ultimoLembrete = horaLocal;
+
+        console.log("Lembrete para enviar o METAR!");
+
+        if (document.getElementById("metar").checked) {
+
+            audioMetar.currentTime = 0;
+
+            audioMetar.play().catch(erro => {
+                console.log(
+                    "Não foi possível tocar audioMetar.wav:",
+                    erro
+                );
+            });
+        }
+    }
+
+    // --------------------------------------
+    // ALARME 2: VERIFICAÇÃO AOS 00 MINUTOS
+    // --------------------------------------
+
+    if (
+        minuto === 0 &&
+        d.getSeconds() < 5 &&
+        ultimaHoraVerificada !== horaUTC
+    ) {
+
+        ultimaHoraVerificada = horaUTC;
+
+        horaVerificada = horaUTC;
+
+        console.log(
+            "Verificando novo METAR da hora:",
+            horaUTC
+        );
+
+        // Consulta imediatamente a REDEMET.
+        metar();
+    }
+
+    // --------------------------------------
+    // AOS 04 MINUTOS: TRAVA O ALARME
+    // --------------------------------------
+
+    if (
+        minuto >= 4 &&
+        alarmePendente &&
+        horaPendente === horaUTC &&
+        !consultasAtivas.has(horaUTC)
+    ) {
+
+        alarmeTravado = true;
+
+        console.log(
+            "Prazo de 04 minutos ultrapassado. " +
+            "Alarme permanece até desligamento manual."
+        );
+    }
+
+    sincronizarAlarmes();
+
+    setTimeout(tocametar, 250);
+}
+
+// ==========================================
+// INICIALIZAÇÃO
+// ==========================================
+
+// Primeira consulta imediata.
+metar();
+
+// Inicia relógio e programação dos alarmes.
+tocametar();
+
+// Consultas periódicas a cada 60 segundos.
+async function atualizarPeriodicamente() {
+
+    try {
+        await metar();
+    } finally {
+        setTimeout(
+            atualizarPeriodicamente,
+            INTERVALO_CONSULTA
+        );
+    }
+}
+
+atualizarPeriodicamente();
+
+</script>
+
+</body>
+</html>
