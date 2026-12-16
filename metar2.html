@@ -72,7 +72,7 @@ Sempre deixe essa página ativa para o alarme soar!
 // ==========================================
 
 // Coloque aqui sua chave original da REDEMET.
-const API_KEY = "COLE_SUA_CHAVE_AQUI";
+const API_KEY = "QzbHLKzGoex8tBCb67vCBSk6KdWCPUhjFatzXQ5u";
 
 const INTERVALO_CONSULTA = 60000;
 
@@ -256,7 +256,7 @@ async function metar() {
 
     const url =
         "https://api-redemet.decea.mil.br/mensagens/metar/sbjp" +
-        "?api_key=" + encodeURIComponent(QzbHLKzGoex8tBCb67vCBSk6KdWCPUhjFatzXQ5u) +
+        "?api_key=" + encodeURIComponent(API_KEY) +
         "&data_ini=" + dataConsulta +
         "&data_fim=" + dataConsulta;
 
